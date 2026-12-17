@@ -1,9 +1,10 @@
 
-name: CD - Deploy to AWS EC2
+name: CD - Deploy to EC2
 
 on:
   workflow_run:
-    workflows: ["CI - Build & Push Docker Image"]
+    workflows:
+      - "CI - Build & Push Docker Image"
     types:
       - completed
 
@@ -14,29 +15,47 @@ jobs:
 
     steps:
       - name: Deploy to EC2
-        uses: appleboy/ssh-action@v1.2.2
+        uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.HOST_DNS }}
-          username: ubuntu
+          username: ${{ secrets.USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
+
           script: |
             IMAGE="${{ secrets.DOCKER_USERNAME }}/myapp"
-            TAG="${{ github.event.workflow_run.head_sha }}"
 
+            echo "Updating Ubuntu..."
             sudo apt-get update -y
 
-            sudo apt-get install -y docker.io
+            echo "Installing Docker if not installed..."
 
-            sudo systemctl enable --now docker
+            if ! command -v docker >/dev/null 2>&1; then
+                sudo apt-get install -y docker.io
+            fi
 
-            sudo docker rm -f myapp || true
+            echo "Starting Docker..."
 
-            sudo docker pull $IMAGE:$TAG
+            sudo systemctl enable docker
+            sudo systemctl start docker
+
+            echo "Removing old container..."
+
+            sudo docker stop myapp || true
+            sudo docker rm myapp || true
+
+            echo "Removing unused images..."
+            sudo docker image prune -af
+
+            echo "Pulling latest image..."
+
+            sudo docker pull "$IMAGE:latest"
+
+            echo "Starting new container..."
 
             sudo docker run -d \
+              --restart always \
               --name myapp \
-              --restart unless-stopped \
               -p 8080:80 \
-              $IMAGE:$TAG
+              "$IMAGE:latest"
 
-            sudo docker ps
+            echo "Deployment Completed Successfully."
